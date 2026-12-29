@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+
+# PyInstaller build artifacts
+build/
+dist/
+*.spec
+release/
+
+# Local config, cache & logs (NEVER commit user secrets or history)
+config.json
+translation_cache.json
+translation_cache.db*
+runtime.log
+.transcursor2/
+.anontranslator/
+.env
+*.key
+
+# OS / Misc
+.DS_Store
+Thumbs.db
+nul
+*.tmp
