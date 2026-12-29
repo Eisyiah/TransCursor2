@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import ctypes
+from ctypes import wintypes
 import os
 from typing import List, Optional, Tuple
 
 import win32gui
 import win32process
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QGuiApplication
 from PyQt6.QtWidgets import (
     QDialog,
     QHBoxLayout,
@@ -18,38 +19,44 @@ from PyQt6.QtWidgets import (
 )
 
 from anontranslator.models import Rect
+from anontranslator.screen_capture import physical_to_logical
+
+_DWMWA_EXTENDED_FRAME_BOUNDS = 9
 
 
 def get_window_logical_rect(hwnd: int) -> Optional[Rect]:
-    """获取窗口在 Qt 逻辑坐标系下的可见矩形（最小化或无效时返回 None）"""
+    """获取窗口在 Qt 逻辑坐标系下的精确可见矩形（去除 Win10/11 隐形阴影边框，支持混合 DPI）"""
     if not hwnd or not win32gui.IsWindow(hwnd) or not win32gui.IsWindowVisible(hwnd):
         return None
     if win32gui.IsIconic(hwnd):
         return None
+
+    l = t = r = b = 0
+    got_dwm = False
     try:
-        l, t, r, b = win32gui.GetWindowRect(hwnd)
+        rect_c = wintypes.RECT()
+        res = ctypes.windll.dwmapi.DwmGetWindowAttribute(
+            wintypes.HWND(hwnd),
+            wintypes.DWORD(_DWMWA_EXTENDED_FRAME_BOUNDS),
+            ctypes.byref(rect_c),
+            ctypes.sizeof(rect_c),
+        )
+        if res == 0:
+            l, t, r, b = rect_c.left, rect_c.top, rect_c.right, rect_c.bottom
+            got_dwm = True
     except Exception:
-        return None
+        pass
+
+    if not got_dwm:
+        try:
+            l, t, r, b = win32gui.GetWindowRect(hwnd)
+        except Exception:
+            return None
+
     pw, ph = r - l, b - t
     if pw < 32 or ph < 32:
         return None
-    cx = l + pw // 2
-    cy = t + ph // 2
-    dpr = 1.0
-    primary = QGuiApplication.primaryScreen()
-    if primary is not None:
-        dpr = float(primary.devicePixelRatio())
-    for s in QGuiApplication.screens():
-        sdpr = float(s.devicePixelRatio())
-        geo = s.geometry()
-        if (
-            geo.x() * sdpr <= cx <= (geo.x() + geo.width()) * sdpr
-            and geo.y() * sdpr <= cy <= (geo.y() + geo.height()) * sdpr
-        ):
-            dpr = sdpr
-            break
-    inv = 1.0 / dpr if dpr > 0 else 1.0
-    return Rect(int(round(l * inv)), int(round(t * inv)), max(1, int(round(pw * inv))), max(1, int(round(ph * inv))))
+    return physical_to_logical(Rect(l, t, pw, ph))
 
 
 def list_visible_windows() -> List[Tuple[int, str]]:

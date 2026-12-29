@@ -32,7 +32,13 @@ def _distance_to_rect(pos: QPoint, rect: Rect) -> float:
 from anontranslator.hotkeys import GlobalHotkeyManager
 from anontranslator.models import Rect, TextBlock
 from anontranslator.ocr_engine import PaddleOCREngine
-from anontranslator.screen_capture import capture_region_bgr, compute_image_diff, get_primary_logical_rect
+from anontranslator.screen_capture import (
+    capture_region_bgr,
+    clamp_rect_to_bounds,
+    compute_image_diff,
+    get_primary_logical_rect,
+    get_virtual_logical_rect,
+)
 from anontranslator.translator import TranslatorService
 from anontranslator.ui.control_bar import FloatingControlBar
 from anontranslator.ui.long_text_dialog import LongTextResultDialog
@@ -90,11 +96,17 @@ class AnonTranslatorApp(QObject):
 
         self._cfg: AppConfig = load_config()
         self._enabled: bool = True
-        self._region: Optional[Rect] = (
+        raw_region = (
             Rect(*self._cfg.last_region)
             if self._cfg.restore_last_region
             and self._cfg.last_region
             and len(self._cfg.last_region) == 4
+            else None
+        )
+        # 不同机型/分辨率/拔掉副屏时自动裁剪或丢弃越界区域
+        self._region: Optional[Rect] = (
+            clamp_rect_to_bounds(raw_region, get_virtual_logical_rect())
+            if raw_region is not None
             else None
         )
 
@@ -145,9 +157,15 @@ class AnonTranslatorApp(QObject):
         self._control_bar = FloatingControlBar()
         self._control_bar.set_boxes_state(self._cfg.show_all_boxes)
 
+        placed = False
         if self._cfg.control_bar_pos and len(self._cfg.control_bar_pos) == 2:
-            self._control_bar.move(self._cfg.control_bar_pos[0], self._cfg.control_bar_pos[1])
-        else:
+            bx, by = int(self._cfg.control_bar_pos[0]), int(self._cfg.control_bar_pos[1])
+            pt = QPoint(bx + 20, by + 20)
+            # 确保浮框位置在当前任意可见屏幕范围内（防止拔掉副屏后跑出屏幕）
+            if any(s.availableGeometry().contains(pt) for s in QGuiApplication.screens()):
+                self._control_bar.move(bx, by)
+                placed = True
+        if not placed:
             screen = QGuiApplication.primaryScreen()
             if screen is not None:
                 avail = screen.availableGeometry()

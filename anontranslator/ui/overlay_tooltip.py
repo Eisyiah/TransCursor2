@@ -205,6 +205,14 @@ class HoverTooltipWindow(QWidget):
         screen = QGuiApplication.screenAt(cursor_pos) or QGuiApplication.primaryScreen()
         if screen is not None:
             avail = screen.availableGeometry()
+            # 小屏 / 高 DPI 缩放下自动限制最大宽度，避免弹窗占满屏幕
+            dynamic_max_w = max(200, min(int(self._cfg.tooltip_max_width), int(avail.width() * 0.68)))
+            if self._trans_label.maximumWidth() != dynamic_max_w:
+                self._trans_label.setMaximumWidth(dynamic_max_w)
+                self._orig_label.setMaximumWidth(dynamic_max_w)
+                self.adjustSize()
+                w = self.width()
+                h = self.height()
             x = cursor_pos.x() + ox
             y = cursor_pos.y() + oy
             if x + w > avail.right() - 4:
