@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import threading
 from typing import List, Optional, Sequence, Tuple
 
@@ -54,6 +55,97 @@ def _join_lines(prev: str, nxt: str) -> str:
 
 _SENTENCE_END_CHARS = (".", "!", "?", "。", "！", "？", ";", "；", ":", "：")
 
+# 列表项 / 快捷键菜单项前缀（如 "a - a +1 spear", "$ - 41 gold", "1. Foo", "[a] Bar", "- Item"）
+_LIST_ITEM_RE = re.compile(
+    r"^(?:"
+    r"[A-Za-z0-9$#@&*•>]\s*[-–—.):\]]\s+\S"
+    r"|\d{1,3}[.)、]\s*\S"
+    r"|[-–—•*+▪▫▸►→]\s+\S"
+    r"|\[[^\]]{1,4}\]\s*\S"
+    r")"
+)
+_PAREN_TAG_RE = re.compile(r"^\([^)]{1,24}\)$")
+
+
+def _is_list_item(text: str) -> bool:
+    return bool(_LIST_ITEM_RE.match((text or "").strip()))
+
+
+def _is_standalone_tag(text: str) -> bool:
+    t = (text or "").strip()
+    if not t:
+        return True
+    if _PAREN_TAG_RE.match(t):
+        return True
+    return False
+
+
+def _is_short_heading(text: str, own_w: int, other_w: int) -> bool:
+    """短标题/分类标签（如 Coins, Weapons, Armor, Quick Actions），不与正文合并"""
+    t = (text or "").strip()
+    if not t or t.endswith((",", "，", "、", "-", "—")):
+        return False
+    # 单个英文单词或 <=2 个短词且宽度明显窄于相邻行
+    words = t.split()
+    if len(words) <= 2 and len(t) <= 18 and own_w < other_w * 0.65:
+        return True
+    return False
+
+
+def _has_style_change(
+    image_bgr: Optional[np.ndarray],
+    upper: Rect,
+    lower: Rect,
+    region_origin: Tuple[int, int] = (0, 0),
+    dpr: float = 1.0,
+) -> bool:
+    """
+    比较两行文字框内部的背景明暗极性与前景文字颜色：
+    - 反白/高亮标题行 vs 普通行（如终端反白标题 Weapons vs 黑底白字列表）
+    - 不同颜色的文字行（如绿色装备 vs 白色装备、彩色终端日志）
+    """
+    if image_bgr is None or image_bgr.size == 0:
+        return False
+
+    h, w = image_bgr.shape[:2]
+    ox, oy = region_origin
+
+    def _box_stats(r: Rect):
+        x1 = max(0, int(round((r.left - ox) * dpr)))
+        y1 = max(0, int(round((r.top - oy) * dpr)))
+        x2 = min(w, int(round((r.right - ox) * dpr)))
+        y2 = min(h, int(round((r.bottom - oy) * dpr)))
+        if x2 - x1 < 4 or y2 - y1 < 4:
+            return None
+        patch = image_bgr[y1:y2, x1:x2].reshape(-1, 3).astype(np.float32)
+        # 背景色近似取中位数 BGR（文字框内背景像素通常占多数）
+        bg_bgr = np.median(patch, axis=0)
+        bg_lum = float(bg_bgr.mean())
+        # 前景像素：与背景色欧氏距离最大的前 15% 像素
+        dists = np.linalg.norm(patch - bg_bgr, axis=1)
+        thresh = float(np.percentile(dists, 85))
+        fg_mask = dists >= max(thresh, 18.0)
+        fg_bgr = patch[fg_mask].mean(axis=0) if np.any(fg_mask) else bg_bgr
+        return bg_bgr, bg_lum, fg_bgr
+
+    st_u = _box_stats(upper)
+    st_l = _box_stats(lower)
+    if st_u is None or st_l is None:
+        return False
+
+    u_bg, u_lum, u_fg = st_u
+    l_bg, l_lum, l_fg = st_l
+
+    # 1. 背景亮度或底色突变（例如反白标题框 vs 黑底行）
+    if abs(u_lum - l_lum) >= 38.0 or float(np.linalg.norm(u_bg - l_bg)) >= 45.0:
+        return True
+
+    # 2. 前景文字颜色明显不同（例如绿字道具 vs 白字道具、红/黄/绿终端日志）
+    if float(np.linalg.norm(u_fg - l_fg)) >= 55.0:
+        return True
+
+    return False
+
 
 def _has_visual_separator(
     image_bgr: Optional[np.ndarray],
@@ -63,16 +155,18 @@ def _has_visual_separator(
     dpr: float = 1.0,
 ) -> bool:
     """
-    检查两行文字间隙中间是否存在视觉分隔（卡片边框、横线、底色突变）。
-    若存在明显分隔，说明两行属于不同 UI 元素/通知条，不应合并。
+    检查两行文字间隙中间是否存在视觉分隔（卡片边框、横线、底色突变）或文字样式突变。
+    若存在明显分隔，说明两行属于不同 UI 元素/通知条/分类标题，不应合并。
     """
     if image_bgr is None or image_bgr.size == 0:
         return False
 
+    if _has_style_change(image_bgr, upper, lower, region_origin, dpr):
+        return True
+
     h, w = image_bgr.shape[:2]
     ox, oy = region_origin
 
-    # 转回图像局部物理像素坐标
     x1 = max(0, int(round((max(upper.left, lower.left) - ox) * dpr)))
     x2 = min(w, int(round((min(upper.right, lower.right) - ox) * dpr)))
     if x2 - x1 < 12:
@@ -85,7 +179,6 @@ def _has_visual_separator(
         return False
 
     strip = image_bgr[y1:y2, x1:x2]
-    # 转灰度计算每行的平均亮度与边缘梯度
     gray = strip.mean(axis=2)
     row_means = gray.mean(axis=1)
     if row_means.size < 3:
@@ -118,6 +211,32 @@ def _has_visual_separator(
     return False
 
 
+def _looks_like_hard_newline(last: TextBlock, nxt: TextBlock, grp_right: int, avg_h: float) -> bool:
+    """
+    判断上一行是否是刻意换行（而非自然折行的段落）：
+    如果下一行的第一个词完全放得进上一行末尾（且仍不超过当前栏宽），说明上一行并非因为空间不够而折行。
+    """
+    last_txt = last.normalized_text
+    nxt_txt = nxt.normalized_text
+    if not last_txt or not nxt_txt:
+        return False
+    col_right = max(grp_right, nxt.bbox.right)
+    free_space = col_right - last.bbox.right
+    if free_space <= avg_h * 1.2:
+        return False
+
+    # 估算下一行首个词（或 CJK 2 字）的像素宽度
+    char_w = nxt.bbox.width / max(1, len(nxt_txt))
+    if _is_cjk_char(nxt_txt[0]):
+        first_token_w = char_w * 2.5
+    else:
+        first_word = nxt_txt.split(" ", 1)[0]
+        first_token_w = char_w * (len(first_word) + 1.5)
+
+    # 如果剩余空白远大于首词宽度，说明上一行是主动换行（如短列表项/菜单项）
+    return free_space > first_token_w + avg_h * 1.4
+
+
 def merge_text_lines(
     lines: List[TextBlock],
     image_bgr: Optional[np.ndarray] = None,
@@ -127,8 +246,8 @@ def merge_text_lines(
     """
     智能合并同一段落的相邻文本行：
     1. 结合几何距离、高度比例、水平对齐。
-    2. 利用句末标点与行宽突变识别独立标题 / 列表项 / 通知条，防止误合。
-    3. 利用截图本身做视觉分隔检测（横线、卡片边框、底色突变）。
+    2. 识别列表/菜单/快捷键条目（如 "a - ..."）、页码标签（如 "(1 of 2)"）、短标题与主动换行，防止误合。
+    3. 利用截图本身做视觉分隔与样式突变检测（横线、边框、反白标题、不同文字颜色）。
     """
     if len(lines) <= 1:
         return lines
@@ -140,6 +259,9 @@ def merge_text_lines(
         placed = False
         best_group = None
         best_gap = 10**9
+        blk_txt = blk.normalized_text
+        blk_is_list = _is_list_item(blk_txt)
+        blk_is_tag = _is_standalone_tag(blk_txt)
 
         for grp in groups:
             last = grp[-1]
@@ -166,20 +288,32 @@ def merge_text_lines(
             if not (overlap_x > 0 or left_aligned or same_row_adjacent):
                 continue
 
-            # 若非同行拼接，检查断段启发式规则
+            # 若非同行拼接，检查断段与列表启发式规则
             if not same_row_adjacent:
                 last_txt = last.normalized_text
-                # 上一行以句末标点结束且两行宽度接近或有明显间隙 → 多半是独立列表/通知条目
+                # 1. 独立列表项 / 快捷键条目 / 括号页码标签绝不向上合并
+                if blk_is_list or blk_is_tag or _is_standalone_tag(last_txt):
+                    continue
+                # 2. 若上一行是列表项，只有明显右缩进的折行续行才允许合并，同左对齐一律拆开
+                if _is_list_item(last_txt):
+                    if blk.bbox.left <= last.bbox.left + avg_h * 0.9:
+                        continue
+                # 3. 分类短标题不与上下正文合并
+                if _is_short_heading(last_txt, last.bbox.width, blk.bbox.width) or _is_short_heading(
+                    blk_txt, blk.bbox.width, last.bbox.width
+                ):
+                    continue
+                # 4. 上一行以句末标点结束且两行宽度接近或有明显间隙 → 多半是独立列表/通知条目
                 if last_txt.endswith(_SENTENCE_END_CHARS):
                     if v_gap >= avg_h * 0.32:
                         continue
                     w_ratio = max(last.bbox.width, blk.bbox.width) / max(1.0, min(last.bbox.width, blk.bbox.width))
                     if w_ratio <= 1.35 and len(last_txt) <= 46:
                         continue
-                # 宽度突变（如短标题在长正文上方），不强行合并
-                if len(grp) == 1 and last.bbox.width < blk.bbox.width * 0.58 and not last_txt.endswith((",", "，")):
+                # 5. 主动换行检测（排除明显未写满就换行的独立短行）
+                if _looks_like_hard_newline(last, blk, grp_right, avg_h):
                     continue
-                # 视觉分隔检测：两行之间有边框 / 横线 / 底色突变 → 绝不合并
+                # 6. 视觉分隔与样式突变检测（横线/边框/反白底色/不同文字颜色）
                 if _has_visual_separator(image_bgr, last.bbox, blk.bbox, region_origin, dpr):
                     continue
 
@@ -288,9 +422,12 @@ class PaddleOCREngine:
     def _load_rapidocr(self, lang: str) -> None:
         from rapidocr import RapidOCR
 
-        # RapidOCR 3.x 默认内置轻量 PP-OCR ONNX 模型（中英/日文/韩文等按需轻量加载）
+        # 关闭 180° 倒置分类（屏幕文字均为正向），既加速又避免像素/反白终端字体被误判倒置
         try:
-            self._ocr = RapidOCR()
+            try:
+                self._ocr = RapidOCR(params={"Global.use_cls": False})
+            except TypeError:
+                self._ocr = RapidOCR(use_cls=False)
             self._active_backend = "rapidocr"
             self._loaded_lang = lang
             self._model_info = "RapidOCR (ONNX PP-OCR 轻量版)"
