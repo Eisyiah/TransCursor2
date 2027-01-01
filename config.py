@@ -30,8 +30,9 @@ class AppConfig:
     hide_on_leave_immediately: bool = True
 
     # OCR 与监控
-    ocr_engine: str = "rapidocr"  # rapidocr (ONNX 轻量 PaddleOCR，推荐) / paddle
+    ocr_engine: str = "rapidocr"  # rapidocr (ONNX 轻量 PaddleOCR，推荐) / winrt / paddle
     ocr_lang: str = "ch"  # ch (中英混合) / japan / en / korean
+    uia_enabled: bool = True  # 优先使用 Windows UI Automation 免 OCR 直读（终端/网页/桌面软件，0 错字）
     merge_paragraphs: bool = True
     skip_numbers_and_symbols: bool = True  # 不翻译纯数字、时间、符号
     skip_chinese: bool = True  # 目标语言为中文时，默认不翻译中文

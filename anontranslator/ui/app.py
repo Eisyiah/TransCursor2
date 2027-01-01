@@ -40,6 +40,7 @@ from anontranslator.screen_capture import (
     get_virtual_logical_rect,
 )
 from anontranslator.translator import TranslatorService
+from anontranslator.uia_reader import UIATextReader
 from anontranslator.ui.control_bar import FloatingControlBar
 from anontranslator.ui.long_text_dialog import LongTextResultDialog
 from anontranslator.ui.overlay_tooltip import HighlightOverlayWindow, HoverTooltipWindow
@@ -86,6 +87,7 @@ class AnonTranslatorApp(QObject):
     ocr_started = pyqtSignal()
     translation_finished = pyqtSignal(int, str, str, str, str)  # (gen, orig_text, translated, source, error)
     long_text_finished = pyqtSignal(str, str, str, str)  # (orig, translated, source, error)
+    uia_queried = pyqtSignal(int, object)  # (seq, Optional[TextBlock])
 
     def __init__(self, qt_app: QApplication) -> None:
         super().__init__()
@@ -134,6 +136,11 @@ class AnonTranslatorApp(QObject):
         # 核心服务
         self._ocr_engine = PaddleOCREngine(lang=self._cfg.ocr_lang, backend=self._cfg.ocr_engine)
         self._translator = TranslatorService(self._cfg)
+        self._uia = UIATextReader()
+        self._uia_block: Optional[TextBlock] = None
+        self._uia_seq: int = 0
+        self._uia_last_query_pos: QPoint = QPoint(-99999, -99999)
+        self._uia_last_query_mode: str = ""
 
         # 动态按指针距离排序 + 防饿死(aging)的后台翻译队列（3 个轻量工作线程）
         self._stopping: bool = False
@@ -271,6 +278,7 @@ class AnonTranslatorApp(QObject):
         self.ocr_failed.connect(self._on_ocr_failed)
         self.translation_finished.connect(self._on_translation_finished)
         self.long_text_finished.connect(self._on_long_text_finished)
+        self.uia_queried.connect(self._on_uia_queried)
 
     def _init_hotkeys(self) -> None:
         self._hotkeys = GlobalHotkeyManager(self)
@@ -313,7 +321,10 @@ class AnonTranslatorApp(QObject):
         if blk is None:
             return
         key = blk.normalized_text
-        for b in (self._line_blocks + self._merged_blocks):
+        targets = list(self._line_blocks) + list(self._merged_blocks)
+        if self._uia_block is not None:
+            targets.append(self._uia_block)
+        for b in targets:
             if b.normalized_text == key:
                 b.translation = None
                 b.translation_source = ""
@@ -698,7 +709,10 @@ class AnonTranslatorApp(QObject):
         self._pending_translations.discard(orig_text)
         if gen != self._generation:
             return
-        for b in (self._line_blocks + self._merged_blocks):
+        all_targets = list(self._line_blocks) + list(self._merged_blocks)
+        if self._uia_block is not None:
+            all_targets.append(self._uia_block)
+        for b in all_targets:
             if b.normalized_text == orig_text:
                 if error:
                     b.error = error
@@ -717,6 +731,26 @@ class AnonTranslatorApp(QObject):
             self._last_error = f"翻译失败: {error}"
             _log(f"TRANS FAIL: {orig_text[:30]} -> {error}")
         self._refresh_highlight(force_repaint=self._cfg.show_all_boxes)
+
+    def _on_uia_queried(self, seq: int, block: Optional[TextBlock]) -> None:
+        if seq != self._uia_seq or not self._enabled or not self._cfg.uia_enabled:
+            return
+        if block is None or self._translator.should_skip(block.normalized_text):
+            self._uia_block = None
+            return
+        # 复用已翻译结果或本地 SQLite 缓存
+        if (
+            self._uia_block is not None
+            and self._uia_block.normalized_text == block.normalized_text
+            and self._uia_block.translation is not None
+        ):
+            block.translation = self._uia_block.translation
+            block.translation_source = self._uia_block.translation_source
+        else:
+            cached = self._translator.get_cached_only(block.normalized_text)
+            if cached is not None:
+                block.translation, block.translation_source = cached
+        self._uia_block = block
 
     # ---------------- 悬停检测与显示 ----------------
 
@@ -760,14 +794,41 @@ class AnonTranslatorApp(QObject):
             self._active_mode = mode
             self._blocks = active_blocks
 
-        if not self._enabled or not active_blocks or self._selector.isVisible():
+        if not self._enabled or self._selector.isVisible():
             if self._tooltip.isVisible():
                 self._tooltip.hide()
             if self._cfg.show_all_boxes and (cursor_moved or mode_changed):
                 self._refresh_highlight(force_repaint=True)
             return
 
-        hit = self._find_block_at(pos, active_blocks)
+        # 优先尝试 Windows UI Automation 免 OCR 直读（若已框选区域则仅在区域内生效）
+        in_region = (
+            self._region is None
+            or self._region.contains(pos.x(), pos.y(), padding=int(self._cfg.hit_padding_px))
+        )
+        if self._cfg.uia_enabled and self._uia.is_available and in_region:
+            if pos != self._uia_last_query_pos or mode != self._uia_last_query_mode:
+                self._uia_last_query_pos = QPoint(pos)
+                self._uia_last_query_mode = mode
+                self._uia_seq = self._uia.query_async(
+                    pos.x(),
+                    pos.y(),
+                    mode,
+                    lambda s, b: self.uia_queried.emit(s, b),
+                )
+        else:
+            self._uia_block = None
+
+        hit: Optional[TextBlock] = None
+        if (
+            self._cfg.uia_enabled
+            and self._uia_block is not None
+            and in_region
+            and self._uia_block.bbox.contains(pos.x(), pos.y(), padding=int(self._cfg.hit_padding_px))
+        ):
+            hit = self._uia_block
+        elif active_blocks:
+            hit = self._find_block_at(pos, active_blocks)
 
         if hit is None:
             self._hover_candidate = None
@@ -820,9 +881,10 @@ class AnonTranslatorApp(QObject):
                     hit_idx = f"#{i} ({b.normalized_text[:18]})"
                     break
         state = "识别中..." if self._ocr_busy else ("已暂停" if not self._enabled else "监控中")
+        uia_state = "开" if (self._cfg.uia_enabled and self._uia.is_available) else "关"
         lines = [
             "TransCursor2 调试模式  (Ctrl+Shift+B 开关 · 点击穿透)",
-            f"状态：{state}  |  OCR：{self._ocr_engine.model_info}  |  耗时：{self._last_ocr_ms} ms",
+            f"状态：{state}  |  UI直读：{uia_state}  |  OCR：{self._ocr_engine.model_info} ({self._last_ocr_ms}ms)",
             f"区域：{reg}",
             f"统计：共 {total} 块  ·  已译 {done_cnt}  ·  翻译中 {pend_cnt}  ·  失败 {fail_cnt}",
             f"鼠标：({self._last_cursor_pos.x()}, {self._last_cursor_pos.y()})  |  命中：{hit_idx}",
@@ -855,6 +917,7 @@ class AnonTranslatorApp(QObject):
         self._hover_timer.stop()
         self._monitor_timer.stop()
         self._hotkeys.unregister_all()
+        self._uia.stop()
         self._translator.flush_cache()
         with self._queue_cond:
             self._stopping = True

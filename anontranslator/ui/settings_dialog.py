@@ -364,6 +364,9 @@ class SettingsDialog(QDialog):
             self._ocr_lang.addItem(label, val)
         self._set_combo(self._ocr_lang, self._cfg.ocr_lang)
 
+        self._uia_enabled = QCheckBox("优先使用 Windows UI 文本直读（终端/网页/桌面软件免 OCR，0 错字）")
+        self._uia_enabled.setChecked(bool(self._cfg.uia_enabled))
+
         self._merge_para = QCheckBox("智能合并同一段落（自动识别边框/横线/句末断段）")
         self._merge_para.setChecked(bool(self._cfg.merge_paragraphs))
 
@@ -388,6 +391,7 @@ class SettingsDialog(QDialog):
 
         form.addRow("OCR 识别引擎：", self._ocr_backend)
         form.addRow("OCR 识别语言：", self._ocr_lang)
+        form.addRow("", self._uia_enabled)
         form.addRow("", self._merge_para)
         form.addRow("", self._auto_monitor)
         form.addRow("监控检测间隔：", self._interval)
@@ -705,6 +709,7 @@ class SettingsDialog(QDialog):
 
         self._cfg.ocr_engine = str(self._ocr_backend.currentData())
         self._cfg.ocr_lang = str(self._ocr_lang.currentData())
+        self._cfg.uia_enabled = self._uia_enabled.isChecked()
         self._cfg.merge_paragraphs = self._merge_para.isChecked()
         self._cfg.auto_monitor = self._auto_monitor.isChecked()
         self._cfg.monitor_interval_ms = int(self._interval.value())
