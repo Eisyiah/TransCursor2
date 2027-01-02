@@ -378,11 +378,19 @@ class PaddleOCREngine:
 
     def set_backend(self, backend: str) -> None:
         if backend != self._backend:
+            self.close()
             self._backend = backend
             self._ocr = None
             self._loaded_lang = None
             self._active_backend = ""
             self._model_info = "待重新加载"
+
+    def close(self) -> None:
+        if self._active_backend == "winrt" and self._ocr is not None and hasattr(self._ocr, "close"):
+            try:
+                self._ocr.close()
+            except Exception:
+                pass
 
     @property
     def model_info(self) -> str:

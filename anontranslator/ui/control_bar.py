@@ -14,34 +14,48 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-# Lucide 风格开源极简线性纯色图标（SVG path，零外部文件依赖）
+# 更直观的开源线性纯色图标（一眼识别每个功能，零外部文件依赖）
 _ICONS = {
-    "crop": (
-        '<path d="M6 2v14a2 2 0 0 0 2 2h14"/>'
-        '<path d="M18 22V8a2 2 0 0 0-2-2H2"/>'
+    # 框选区域：虚线选框 + 右下角指针箭头
+    "select_box": (
+        '<path d="M4 7V5a1 1 0 0 1 1-1h2"/>'
+        '<path d="M11 4h2"/>'
+        '<path d="M17 4h2a1 1 0 0 1 1 1v2"/>'
+        '<path d="M20 11v2"/>'
+        '<path d="M4 11v2"/>'
+        '<path d="M4 17v2a1 1 0 0 0 1 1h2"/>'
+        '<path d="M13 13l7 2.6-3.1 1.3-1.3 3.1L13 13z"/>'
     ),
-    "window": (
+    # 绑定窗口：应用窗口 + 标题栏三圆点 + 锁链/固定感
+    "window_bind": (
         '<rect x="3" y="4" width="18" height="16" rx="2"/>'
         '<line x1="3" y1="9" x2="21" y2="9"/>'
+        '<circle cx="6.5" cy="6.5" r="0.6" fill="currentColor"/>'
+        '<circle cx="9.5" cy="6.5" r="0.6" fill="currentColor"/>'
+        '<path d="M9 14.5h6"/>'
+        '<path d="M12 12v5"/>'
     ),
+    # 长文本翻译：清晰多行段落文本
     "long_text": (
-        '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>'
-        '<polyline points="14 2 14 8 20 8"/>'
-        '<line x1="8" y1="13" x2="16" y2="13"/>'
-        '<line x1="8" y1="17" x2="14" y2="17"/>'
+        '<line x1="4" y1="6" x2="20" y2="6"/>'
+        '<line x1="4" y1="10.5" x2="20" y2="10.5"/>'
+        '<line x1="4" y1="15" x2="18" y2="15"/>'
+        '<line x1="4" y1="19.5" x2="13" y2="19.5"/>'
     ),
-    "fullscreen": (
-        '<path d="M8 3H5a2 2 0 0 0-2 2v3"/>'
-        '<path d="M21 8V5a2 2 0 0 0-2-2h-3"/>'
-        '<path d="M3 16v3a2 2 0 0 0 2 2h3"/>'
-        '<path d="M16 21h3a2 2 0 0 0 2-2v-3"/>'
+    # 全屏识别：显示器屏幕图标
+    "monitor": (
+        '<rect x="2" y="3" width="20" height="14" rx="2"/>'
+        '<line x1="8" y1="21" x2="16" y2="21"/>'
+        '<line x1="12" y1="17" x2="12" y2="21"/>'
     ),
-    "refresh": (
+    # 立即扫描：刷新箭头
+    "scan": (
         '<path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>'
         '<path d="M3 3v5h5"/>'
         '<path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/>'
         '<path d="M16 16h5v5"/>'
     ),
+    # 悬停开关：眼睛 / 闭眼
     "eye": (
         '<path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z"/>'
         '<circle cx="12" cy="12" r="3"/>'
@@ -51,12 +65,21 @@ _ICONS = {
         '<path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c6.5 0 10 7 10 7a18.5 18.5 0 0 1-2.16 3.19"/>'
         '<line x1="2" y1="2" x2="22" y2="22"/>'
     ),
-    "debug": (
-        '<rect x="3" y="3" width="7" height="7" rx="1"/>'
-        '<rect x="14" y="3" width="7" height="7" rx="1"/>'
-        '<rect x="3" y="14" width="7" height="7" rx="1"/>'
-        '<rect x="14" y="14" width="7" height="7" rx="1"/>'
+    # 调试模式：经典小虫子 (Bug) 图标
+    "bug": (
+        '<path d="M8 2l1.88 1.88"/>'
+        '<path d="M14.12 3.88L16 2"/>'
+        '<path d="M9 7.13v-1a3 3 0 1 1 6 0v1"/>'
+        '<path d="M12 20c-3.3 0-6-2.7-6-6v-3a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v3c0 3.3-2.7 6-6 6z"/>'
+        '<path d="M12 20v-9"/>'
+        '<path d="M6.53 9C4.6 8.8 3 7.1 3 5"/>'
+        '<path d="M6 13H2"/>'
+        '<path d="M3 21c0-2.1 1.7-3.9 3.8-4"/>'
+        '<path d="M20.97 5c0 2.1-1.6 3.8-3.5 4"/>'
+        '<path d="M22 13h-4"/>'
+        '<path d="M17.2 17c2.1.1 3.8 1.9 3.8 4"/>'
     ),
+    # 设置：经典齿轮
     "settings": (
         '<circle cx="12" cy="12" r="3"/>'
         '<path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33'
@@ -66,6 +89,7 @@ _ICONS = {
         ' 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09'
         ' a1.65 1.65 0 0 0-1.51 1z"/>'
     ),
+    # 收起与关闭
     "minus": '<line x1="5" y1="12" x2="19" y2="12"/>',
     "close": (
         '<line x1="18" y1="6" x2="6" y2="18"/>'
@@ -75,7 +99,7 @@ _ICONS = {
 
 
 def _svg_icon(name: str, color: str = "#362c22", size: int = 16) -> QIcon:
-    body = _ICONS[name]
+    body = _ICONS[name].replace("currentColor", color)
     svg = (
         f'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" '
         f'viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="2" '
@@ -94,7 +118,7 @@ def _svg_icon(name: str, color: str = "#362c22", size: int = 16) -> QIcon:
 
 
 class FloatingControlBar(QWidget):
-    """极简纯图标复古明亮置顶浮框（暖纸米白 + 纯色矢量图标，无多余文字）"""
+    """极简纯图标复古明亮置顶浮框（暖纸米白 + 直观纯色矢量图标）"""
 
     select_region_clicked = pyqtSignal()
     bind_window_clicked = pyqtSignal()
@@ -140,11 +164,11 @@ class FloatingControlBar(QWidget):
         self._status_dot.setContentsMargins(2, 0, 3, 0)
         layout.addWidget(self._status_dot)
 
-        self._btn_region = self._make_icon_btn("crop", "框选识别区域 (Ctrl+Shift+O)", color="#fffaf2", cls="primaryBtn")
-        self._btn_window = self._make_icon_btn("window", "绑定窗口跟随翻译", checkable=True)
+        self._btn_region = self._make_icon_btn("select_box", "框选识别区域 (Ctrl+Shift+O)", color="#fffaf2", cls="primaryBtn")
+        self._btn_window = self._make_icon_btn("window_bind", "绑定窗口跟随翻译", checkable=True)
         self._btn_long = self._make_icon_btn("long_text", "手动框选长文本翻译 (Ctrl+Shift+L)")
-        self._btn_fullscreen = self._make_icon_btn("fullscreen", "全屏识别模式")
-        self._btn_scan = self._make_icon_btn("refresh", "立即扫描 OCR (Ctrl+Shift+S)")
+        self._btn_fullscreen = self._make_icon_btn("monitor", "全屏识别模式")
+        self._btn_scan = self._make_icon_btn("scan", "立即扫描 OCR (Ctrl+Shift+S)")
 
         layout.addWidget(self._btn_region)
         layout.addWidget(self._btn_window)
@@ -158,7 +182,7 @@ class FloatingControlBar(QWidget):
         self._btn_toggle.setChecked(True)
         self._btn_toggle.setIcon(_svg_icon("eye", "#fffdf8", 16))
 
-        self._btn_boxes = self._make_icon_btn("debug", "调试模式：全屏显示识别框 (Ctrl+Shift+B)", checkable=True)
+        self._btn_boxes = self._make_icon_btn("bug", "调试模式：全屏显示识别框 (Ctrl+Shift+B)", checkable=True)
         self._btn_boxes.setChecked(False)
 
         self._btn_settings = self._make_icon_btn("settings", "设置中心")
@@ -264,7 +288,7 @@ class FloatingControlBar(QWidget):
         self.toggle_enabled_clicked.emit(checked)
 
     def _on_boxes_toggled(self, checked: bool) -> None:
-        self._btn_boxes.setIcon(_svg_icon("debug", "#fffdf8" if checked else "#362c22", 16))
+        self._btn_boxes.setIcon(_svg_icon("bug", "#fffdf8" if checked else "#362c22", 16))
         self.toggle_boxes_clicked.emit(checked)
 
     def set_enabled_state(self, enabled: bool) -> None:
@@ -278,20 +302,19 @@ class FloatingControlBar(QWidget):
     def set_boxes_state(self, visible: bool) -> None:
         self._btn_boxes.blockSignals(True)
         self._btn_boxes.setChecked(visible)
-        self._btn_boxes.setIcon(_svg_icon("debug", "#fffdf8" if visible else "#362c22", 16))
+        self._btn_boxes.setIcon(_svg_icon("bug", "#fffdf8" if visible else "#362c22", 16))
         self._btn_boxes.blockSignals(False)
 
     def set_window_bound_state(self, bound: bool, title: str = "") -> None:
         self._btn_window.blockSignals(True)
         self._btn_window.setChecked(bound)
-        self._btn_window.setIcon(_svg_icon("window", "#fffdf8" if bound else "#362c22", 16))
+        self._btn_window.setIcon(_svg_icon("window_bind", "#fffdf8" if bound else "#362c22", 16))
         self._btn_window.setToolTip(
             f"已绑定窗口：{title}（点击切换/解除）" if bound and title else "绑定窗口跟随翻译"
         )
         self._btn_window.blockSignals(False)
 
     def set_badge(self, text: str) -> None:
-        # 纯图标模式不显示文字徽章，改为更新圆点提示
         self._status_dot.setToolTip(text)
 
     def set_status(self, state: str, message: str = "", badge: Optional[str] = None) -> None:

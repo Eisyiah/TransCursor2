@@ -202,3 +202,49 @@ def compute_image_diff(img_a: Optional[np.ndarray], img_b: np.ndarray) -> float:
                     tile_max = tm
         return max(global_mean, tile_max * 0.65)
     return global_mean
+
+
+def compute_changed_subrect(
+    img_a: Optional[np.ndarray],
+    img_b: np.ndarray,
+    pixel_thresh: float = 16.0,
+    pad_px: int = 24,
+) -> Optional[Rect]:
+    """
+    计算两帧图像中发生明显变化的局部物理像素包围盒（相对于图像左上角）。
+    - 若无变化返回 None。
+    - 若局部变化面积 < 45% 原图面积，返回裁剪子区域（用于局部增量 OCR，省 CPU）。
+    - 若变化面积过大或尺寸不同，返回整图 Rect(0, 0, w, h)。
+    """
+    h, w = img_b.shape[:2]
+    if img_a is None or img_a.shape != img_b.shape:
+        return Rect(0, 0, w, h)
+
+    step_y = max(1, h // 120)
+    step_x = max(1, w // 120)
+    diff = np.abs(
+        img_a[::step_y, ::step_x].astype(np.int16)
+        - img_b[::step_y, ::step_x].astype(np.int16)
+    ).mean(axis=2)
+
+    ys, xs = np.where(diff >= pixel_thresh)
+    if ys.size == 0:
+        return None
+
+    x1 = max(0, int(xs.min()) * step_x - pad_px)
+    y1 = max(0, int(ys.min()) * step_y - pad_px)
+    x2 = min(w, (int(xs.max()) + 1) * step_x + pad_px)
+    y2 = min(h, (int(ys.max()) + 1) * step_y + pad_px)
+
+    cw, ch = max(1, x2 - x1), max(1, y2 - y1)
+    # 变化面积超过原图 45% 时直接全图 OCR 更划算
+    if (cw * ch) >= (w * h * 0.45):
+        return Rect(0, 0, w, h)
+    # 过小的噪点区域适当扩充到最小识别尺寸
+    if cw < 64:
+        x1 = max(0, x1 - (64 - cw) // 2)
+        cw = min(w - x1, 64)
+    if ch < 32:
+        y1 = max(0, y1 - (32 - ch) // 2)
+        ch = min(h - y1, 32)
+    return Rect(x1, y1, cw, ch)

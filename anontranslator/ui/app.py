@@ -35,6 +35,7 @@ from anontranslator.ocr_engine import PaddleOCREngine
 from anontranslator.screen_capture import (
     capture_region_bgr,
     clamp_rect_to_bounds,
+    compute_changed_subrect,
     compute_image_diff,
     get_primary_logical_rect,
     get_virtual_logical_rect,
@@ -82,7 +83,7 @@ def _create_app_icon() -> QIcon:
 class AnonTranslatorApp(QObject):
     """主控制器：整合托盘、控制栏、全局热键、后台 OCR 监控、按需翻译与悬停检测"""
 
-    ocr_finished = pyqtSignal(int, list, list)  # (generation, line_blocks, merged_blocks)
+    ocr_finished = pyqtSignal(int, list, list, object)  # (generation, line_blocks, merged_blocks, partial_rect)
     ocr_failed = pyqtSignal(str)
     ocr_started = pyqtSignal()
     translation_finished = pyqtSignal(int, str, str, str, str)  # (gen, orig_text, translated, source, error)
@@ -548,10 +549,30 @@ class AnonTranslatorApp(QObject):
             self.ocr_failed.emit(f"截图失败: {exc}")
             return
 
+        prev_frame = self._last_frame
+        partial_logical_rect: Optional[Rect] = None
+        crop_bgr = frame_bgr
+        crop_origin = (region.left, region.top)
+
         if not force:
-            diff = compute_image_diff(self._last_frame, frame_bgr)
+            diff = compute_image_diff(prev_frame, frame_bgr)
             if diff < float(self._cfg.change_threshold):
                 return
+            # 局部变化增量 OCR：若仅局部画面变化且已有上一帧结果，只裁剪变化区做 OCR
+            if prev_frame is not None and (self._line_blocks or self._merged_blocks):
+                sub = compute_changed_subrect(prev_frame, frame_bgr)
+                if sub is None:
+                    return
+                fh, fw = frame_bgr.shape[:2]
+                if sub.width < fw or sub.height < fh:
+                    crop_bgr = frame_bgr[sub.top : sub.bottom, sub.left : sub.right].copy()
+                    inv_dpr = 1.0 / dpr if dpr > 0 else 1.0
+                    ox = region.left + int(round(sub.left * inv_dpr))
+                    oy = region.top + int(round(sub.top * inv_dpr))
+                    ow = max(1, int(round(sub.width * inv_dpr)))
+                    oh = max(1, int(round(sub.height * inv_dpr)))
+                    crop_origin = (ox, oy)
+                    partial_logical_rect = Rect(ox, oy, ow, oh)
 
         self._last_frame = frame_bgr
         self._ocr_busy = True
@@ -564,17 +585,18 @@ class AnonTranslatorApp(QObject):
             t0 = time.monotonic()
             try:
                 line_blocks, merged_blocks = self._ocr_engine.recognize_dual(
-                    frame_bgr,
-                    region_origin=(region.left, region.top),
+                    crop_bgr,
+                    region_origin=crop_origin,
                     dpr=dpr,
                     min_score=float(self._cfg.ocr_min_score),
                 )
                 self._last_ocr_ms = int((time.monotonic() - t0) * 1000)
+                tag = "增量OCR" if partial_logical_rect is not None else "OCR"
                 _log(
-                    f"OCR OK ({self._ocr_engine.model_info}): "
+                    f"{tag} OK ({self._ocr_engine.model_info}): "
                     f"lines={len(line_blocks)}, merged={len(merged_blocks)} in {self._last_ocr_ms}ms"
                 )
-                self.ocr_finished.emit(gen, line_blocks, merged_blocks)
+                self.ocr_finished.emit(gen, line_blocks, merged_blocks, partial_logical_rect)
             except Exception as exc:
                 self._last_ocr_ms = int((time.monotonic() - t0) * 1000)
                 _log(f"OCR FAIL: {exc}")
@@ -586,8 +608,16 @@ class AnonTranslatorApp(QObject):
         msg = "正在加载轻量 OCR 模型并识别..." if not self._ocr_engine.is_loaded else "正在识别屏幕文字..."
         self._control_bar.set_status("busy", msg, badge="识别中")
 
+    @staticmethod
+    def _rects_intersect(a: Rect, b: Rect) -> bool:
+        return not (a.right < b.left or a.left > b.right or a.bottom < b.top or a.top > b.bottom)
+
     def _on_ocr_finished(
-        self, gen: int, line_blocks: List[TextBlock], merged_blocks: List[TextBlock]
+        self,
+        gen: int,
+        line_blocks: List[TextBlock],
+        merged_blocks: List[TextBlock],
+        partial_rect: Optional[Rect] = None,
     ) -> None:
         self._ocr_busy = False
         if gen != self._generation:
@@ -597,6 +627,13 @@ class AnonTranslatorApp(QObject):
         # 过滤掉纯数字/符号以及（目标为中文时的）中文文本，不发请求也不弹窗
         line_blocks = [b for b in line_blocks if not self._translator.should_skip(b.normalized_text)]
         merged_blocks = [b for b in merged_blocks if not self._translator.should_skip(b.normalized_text)]
+
+        # 局部增量更新：保留未变化区域的原有文字块及译文，仅替换变化区域内的文字块
+        if partial_rect is not None:
+            kept_lines = [b for b in self._line_blocks if not self._rects_intersect(b.bbox, partial_rect)]
+            kept_merged = [b for b in self._merged_blocks if not self._rects_intersect(b.bbox, partial_rect)]
+            line_blocks = kept_lines + line_blocks
+            merged_blocks = kept_merged + merged_blocks
 
         # 先从本帧保留 + 本地 SQLite 缓存直接导入（零网络请求）
         old_map = {
@@ -918,6 +955,7 @@ class AnonTranslatorApp(QObject):
         self._monitor_timer.stop()
         self._hotkeys.unregister_all()
         self._uia.stop()
+        self._ocr_engine.close()
         self._translator.flush_cache()
         with self._queue_cond:
             self._stopping = True
