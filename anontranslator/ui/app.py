@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ctypes
 import math
+import re
 import threading
 import time
 from typing import Dict, List, Optional, Set, Tuple
@@ -11,8 +12,50 @@ from PyQt6.QtCore import QObject, QPoint, QTimer, pyqtSignal
 from PyQt6.QtGui import QAction, QColor, QCursor, QGuiApplication, QIcon, QPainter, QPixmap
 from PyQt6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
-VK_MENU = 0x12   # Alt
-VK_SHIFT = 0x10  # Shift
+VK_CONTROL = 0x11  # Ctrl
+VK_MENU = 0x12     # Alt
+VK_SHIFT = 0x10    # Shift
+
+_WORD_CHAR_RE = re.compile(r"[A-Za-z0-9'\-]")
+
+
+def _extract_word_block_at(line_block: TextBlock, pos: QPoint) -> Optional[TextBlock]:
+    """根据鼠标横向位置，从单行 TextBlock 中精确提取鼠标正下方的单个英文词"""
+    text = line_block.normalized_text
+    if not text or len(text) <= 1:
+        return line_block
+    bw = max(1, line_block.bbox.width)
+    ratio = max(0.0, min(0.999, (pos.x() - line_block.bbox.left) / float(bw)))
+    idx = int(ratio * len(text))
+
+    # 若正好点在空格上，尝试向左右各偏移 1 格找最近的词
+    if not _WORD_CHAR_RE.match(text[idx]):
+        if idx > 0 and _WORD_CHAR_RE.match(text[idx - 1]):
+            idx -= 1
+        elif idx + 1 < len(text) and _WORD_CHAR_RE.match(text[idx + 1]):
+            idx += 1
+        else:
+            return line_block
+
+    start = idx
+    while start > 0 and _WORD_CHAR_RE.match(text[start - 1]):
+        start -= 1
+    end = idx + 1
+    while end < len(text) and _WORD_CHAR_RE.match(text[end]):
+        end += 1
+
+    word = text[start:end].strip("'-")
+    if not word:
+        return line_block
+
+    wx = line_block.bbox.left + int(round((start / len(text)) * bw))
+    ww = max(8, int(round(((end - start) / len(text)) * bw)))
+    return TextBlock(
+        text=word,
+        bbox=Rect(wx, line_block.bbox.top, ww, line_block.bbox.height),
+        score=line_block.score,
+        line_count=1,
+    )
 
 
 def _is_key_down(vk: int) -> bool:
@@ -43,6 +86,7 @@ from anontranslator.screen_capture import (
 from anontranslator.translator import TranslatorService
 from anontranslator.uia_reader import UIATextReader
 from anontranslator.ui.control_bar import FloatingControlBar
+from anontranslator.ui.history_dialog import HistoryDialog
 from anontranslator.ui.long_text_dialog import LongTextResultDialog
 from anontranslator.ui.overlay_tooltip import HighlightOverlayWindow, HoverTooltipWindow
 from anontranslator.ui.region_selector import RegionSelectorOverlay
@@ -224,6 +268,7 @@ class AnonTranslatorApp(QObject):
         self._act_hl_box = QAction("悬停时显示识别框", menu)
         self._act_hl_box.setCheckable(True)
         self._act_hl_box.setChecked(self._cfg.show_highlight_box)
+        act_history = QAction("翻译历史与纠错...", menu)
         act_settings = QAction("设置...", menu)
         act_quit = QAction("退出", menu)
 
@@ -236,6 +281,7 @@ class AnonTranslatorApp(QObject):
         self._act_toggle.triggered.connect(self.set_enabled)
         self._act_boxes.triggered.connect(self.set_show_all_boxes)
         self._act_hl_box.triggered.connect(self.set_show_highlight_box)
+        act_history.triggered.connect(self.open_history)
         act_settings.triggered.connect(self.open_settings)
         act_quit.triggered.connect(self.quit)
 
@@ -250,6 +296,7 @@ class AnonTranslatorApp(QObject):
         menu.addAction(self._act_toggle)
         menu.addAction(self._act_hl_box)
         menu.addAction(self._act_boxes)
+        menu.addAction(act_history)
         menu.addAction(act_settings)
         menu.addSeparator()
         menu.addAction(act_quit)
@@ -266,6 +313,7 @@ class AnonTranslatorApp(QObject):
         self._control_bar.scan_now_clicked.connect(lambda: self.trigger_ocr(force=True))
         self._control_bar.toggle_enabled_clicked.connect(self.set_enabled)
         self._control_bar.toggle_boxes_clicked.connect(self.set_show_all_boxes)
+        self._control_bar.history_clicked.connect(self.open_history)
         self._control_bar.settings_clicked.connect(self.open_settings)
         self._control_bar.hide_to_tray_clicked.connect(self._control_bar.hide)
         self._control_bar.close_clicked.connect(self.quit)
@@ -481,6 +529,21 @@ class AnonTranslatorApp(QObject):
         save_config(self._cfg)
         self._act_hl_box.setChecked(self._cfg.show_highlight_box)
         self._refresh_highlight(force_repaint=True)
+
+    def open_history(self) -> None:
+        dlg = HistoryDialog(self._translator, parent=None)
+        dlg.translation_updated.connect(self._on_history_edited)
+        dlg.exec()
+
+    def _on_history_edited(self, orig_text: str, new_translated: str) -> None:
+        targets = list(self._line_blocks) + list(self._merged_blocks)
+        if self._uia_block is not None:
+            targets.append(self._uia_block)
+        for b in targets:
+            if b.normalized_text == orig_text.strip():
+                b.translation = new_translated
+                b.translation_source = "手动修正"
+                b.error = ""
 
     def open_settings(self) -> None:
         dlg = SettingsDialog(self._cfg, translator=self._translator, parent=None)
@@ -765,6 +828,8 @@ class AnonTranslatorApp(QObject):
         all_targets = list(self._line_blocks) + list(self._merged_blocks)
         if self._uia_block is not None:
             all_targets.append(self._uia_block)
+        if self._hovered_block is not None:
+            all_targets.append(self._hovered_block)
         for b in all_targets:
             if b.normalized_text == orig_text:
                 if error:
@@ -808,6 +873,8 @@ class AnonTranslatorApp(QObject):
     # ---------------- 悬停检测与显示 ----------------
 
     def _current_blocks_and_mode(self) -> Tuple[List[TextBlock], str]:
+        if _is_key_down(VK_CONTROL):  # Ctrl：单词级精准查词
+            return self._line_blocks, "word"
         if _is_key_down(VK_MENU):  # Alt：强制单行/小段
             return self._line_blocks, "line"
         if _is_key_down(VK_SHIFT):  # Shift：强制智能整段
@@ -817,6 +884,8 @@ class AnonTranslatorApp(QObject):
         return self._line_blocks, "line"
 
     def _mode_label(self) -> str:
+        if self._active_mode == "word":
+            return "词"
         if self._active_mode == "line":
             return "行"
         if self._active_mode == "merged":
@@ -882,6 +951,21 @@ class AnonTranslatorApp(QObject):
             hit = self._uia_block
         elif active_blocks:
             hit = self._find_block_at(pos, active_blocks)
+            if hit is not None and mode == "word":
+                word_blk = _extract_word_block_at(hit, pos)
+                if word_blk is not None:
+                    # 复用已有单词缓存/译文
+                    if (
+                        self._hovered_block is not None
+                        and self._hovered_block.normalized_text == word_blk.normalized_text
+                        and self._hovered_block.translation is not None
+                    ):
+                        hit = self._hovered_block
+                    else:
+                        cached = self._translator.get_cached_only(word_blk.normalized_text)
+                        if cached is not None:
+                            word_blk.translation, word_blk.translation_source = cached
+                        hit = word_blk
 
         if hit is None:
             self._hover_candidate = None

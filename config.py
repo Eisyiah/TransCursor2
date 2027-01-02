@@ -45,7 +45,10 @@ class AppConfig:
 
     # 翻译引擎
     translator: str = "google"  # google / mymemory / lingva / baidu / youdao / deepl / niutrans / azure / libretranslate / openai
-    fallback_translator: str = "mymemory"  # none / google / mymemory / lingva / baidu / youdao / deepl / niutrans / azure / libretranslate / openai
+    fallback_translator: str = "mymemory"  # 兼容旧配置
+    fallback_chain: List[str] = field(
+        default_factory=lambda: ["mymemory", "baidu", "youdao", "niutrans", "deepl", "openai"]
+    )  # 多引擎自动轮询备用链（自动跳过未配置 Key 的引擎）
     prefetch_translations: bool = True  # True=自动识别并后台翻译全部文本，仅悬停时显示
     fuzzy_cache_enabled: bool = True  # 近似模糊匹配本地缓存（容忍 OCR 轻微抖动）
     fuzzy_cache_threshold: float = 0.92

@@ -79,6 +79,12 @@ _ICONS = {
         '<path d="M22 13h-4"/>'
         '<path d="M17.2 17c2.1.1 3.8 1.9 3.8 4"/>'
     ),
+    # 翻译历史：时钟回溯图标
+    "history": (
+        '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>'
+        '<path d="M3 3v5h5"/>'
+        '<polyline points="12 7 12 12 15.5 14"/>'
+    ),
     # 设置：经典齿轮
     "settings": (
         '<circle cx="12" cy="12" r="3"/>'
@@ -127,6 +133,7 @@ class FloatingControlBar(QWidget):
     scan_now_clicked = pyqtSignal()
     toggle_enabled_clicked = pyqtSignal(bool)
     toggle_boxes_clicked = pyqtSignal(bool)
+    history_clicked = pyqtSignal()
     settings_clicked = pyqtSignal()
     hide_to_tray_clicked = pyqtSignal()
     close_clicked = pyqtSignal()
@@ -185,11 +192,12 @@ class FloatingControlBar(QWidget):
         self._btn_boxes = self._make_icon_btn("bug", "调试模式：全屏显示识别框 (Ctrl+Shift+B)", checkable=True)
         self._btn_boxes.setChecked(False)
 
+        self._btn_history = self._make_icon_btn("history", "翻译历史与手动改错译")
         self._btn_settings = self._make_icon_btn("settings", "设置中心")
         self._btn_hide = self._make_icon_btn("minus", "收起到系统托盘")
         self._btn_close = self._make_icon_btn("close", "退出 TransCursor2", color="#8f361e", cls="closeBtn")
 
-        for btn in (self._btn_toggle, self._btn_boxes, self._btn_settings, self._btn_hide, self._btn_close):
+        for btn in (self._btn_toggle, self._btn_boxes, self._btn_history, self._btn_settings, self._btn_hide, self._btn_close):
             layout.addWidget(btn)
 
         outer.addWidget(self._bar)
@@ -201,6 +209,7 @@ class FloatingControlBar(QWidget):
         self._btn_scan.clicked.connect(self.scan_now_clicked.emit)
         self._btn_toggle.toggled.connect(self._on_toggle)
         self._btn_boxes.toggled.connect(self._on_boxes_toggled)
+        self._btn_history.clicked.connect(self.history_clicked.emit)
         self._btn_settings.clicked.connect(self.settings_clicked.emit)
         self._btn_hide.clicked.connect(self.hide_to_tray_clicked.emit)
         self._btn_close.clicked.connect(self.close_clicked.emit)

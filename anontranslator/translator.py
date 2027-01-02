@@ -317,6 +317,70 @@ class TranslationCache:
             except Exception:
                 return 0, 0
 
+    def recent(self, limit: int = 120, query: str = "") -> list:
+        """返回最近的翻译记录列表 [(cache_key, orig_text, translated, actual_source, hit_count, updated_at), ...]"""
+        q = (query or "").strip()
+        with self._lock:
+            try:
+                with self._connect() as conn:
+                    if q:
+                        like = f"%{q}%"
+                        rows = conn.execute(
+                            """
+                            SELECT cache_key, orig_text, translated, actual_source, hit_count, updated_at
+                            FROM translations
+                            WHERE orig_text LIKE ? OR translated LIKE ?
+                            ORDER BY updated_at DESC LIMIT ?
+                            """,
+                            (like, like, int(limit)),
+                        ).fetchall()
+                    else:
+                        rows = conn.execute(
+                            """
+                            SELECT cache_key, orig_text, translated, actual_source, hit_count, updated_at
+                            FROM translations
+                            ORDER BY updated_at DESC LIMIT ?
+                            """,
+                            (int(limit),),
+                        ).fetchall()
+                    return list(rows)
+            except Exception:
+                return []
+
+    def update_translation(self, cache_key: str, new_translated: str) -> bool:
+        """手动修正某条缓存译文并立即落盘（清空内存缓存确保立刻生效）"""
+        cleaned = (new_translated or "").strip()
+        if not cache_key or not cleaned:
+            return False
+        now = int(time.time())
+        with self._lock:
+            self._mem.clear()
+            try:
+                with self._connect() as conn:
+                    cur = conn.execute(
+                        """
+                        UPDATE translations
+                        SET translated = ?, actual_source = '手动修正', updated_at = ?
+                        WHERE cache_key = ?
+                        """,
+                        (cleaned, now, cache_key),
+                    )
+                    return cur.rowcount > 0
+            except Exception:
+                return False
+
+    def delete_entry(self, cache_key: str) -> bool:
+        if not cache_key:
+            return False
+        with self._lock:
+            self._mem.clear()
+            try:
+                with self._connect() as conn:
+                    cur = conn.execute("DELETE FROM translations WHERE cache_key = ?", (cache_key,))
+                    return cur.rowcount > 0
+            except Exception:
+                return False
+
     def export_json(self, path: Path) -> int:
         with self._lock:
             with self._connect() as conn:
@@ -428,6 +492,50 @@ class TranslatorService:
     def cache_stats(self) -> Tuple[int, int]:
         return self._cache.stats()
 
+    def recent_translations(self, limit: int = 120, query: str = "") -> list:
+        return self._cache.recent(limit=limit, query=query)
+
+    def update_cached_translation(self, cache_key: str, new_translated: str) -> bool:
+        return self._cache.update_translation(cache_key, new_translated)
+
+    def delete_cached_translation(self, cache_key: str) -> bool:
+        return self._cache.delete_entry(cache_key)
+
+    def _is_engine_configured(self, engine: str) -> bool:
+        """判断需 Key 引擎是否已填入凭据（备用链中未配置的引擎自动跳过，避免无意义报错）"""
+        if engine in ("google", "mymemory", "lingva", "libretranslate"):
+            return True
+        if engine == "baidu":
+            return bool((self._cfg.baidu_app_id or "").strip() and (self._cfg.baidu_api_key or "").strip())
+        if engine == "youdao":
+            return bool((self._cfg.youdao_app_key or "").strip() and (self._cfg.youdao_app_secret or "").strip())
+        if engine == "niutrans":
+            return bool((self._cfg.niutrans_api_key or "").strip())
+        if engine == "azure":
+            return bool((self._cfg.azure_api_key or "").strip())
+        if engine == "deepl":
+            return bool((self._cfg.deepl_api_key or "").strip())
+        if engine == "openai":
+            url = (self._cfg.openai_base_url or "").strip()
+            model = (self._cfg.openai_model or "").strip()
+            key = (self._cfg.openai_api_key or "").strip()
+            # 本地 Ollama 允许无 Key，云端 API 需填 Key
+            is_local = "localhost" in url or "127.0.0.1" in url
+            return bool(url and model and (key or is_local))
+        return False
+
+    def _build_engine_chain(self) -> list:
+        primary = self._cfg.translator or "google"
+        engines = [primary]
+        chain = list(self._cfg.fallback_chain or [])
+        legacy_fb = self._cfg.fallback_translator or "none"
+        if legacy_fb != "none" and legacy_fb not in chain:
+            chain.insert(0, legacy_fb)
+        for eng in chain:
+            if eng and eng != "none" and eng not in engines and self._is_engine_configured(eng):
+                engines.append(eng)
+        return engines
+
     def export_cache(self, path: Path) -> int:
         return self._cache.export_json(path)
 
@@ -528,9 +636,7 @@ class TranslatorService:
                 badge = actual_source if actual_source.startswith(("缓存", "近似")) else f"缓存 · {actual_source}"
                 return translated, badge
 
-        engines = [primary]
-        if fallback != "none" and fallback != primary:
-            engines.append(fallback)
+        engines = self._build_engine_chain()
 
         now = time.monotonic()
         errors = []

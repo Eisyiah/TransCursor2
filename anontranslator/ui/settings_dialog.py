@@ -11,6 +11,7 @@ from PyQt6.QtWidgets import (
     QFileDialog,
     QFormLayout,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -503,6 +504,31 @@ class SettingsDialog(QDialog):
             self._fallback_engine.addItem(label, val)
         self._set_combo(self._fallback_engine, self._cfg.fallback_translator)
 
+        self._fallback_chain_box = QWidget()
+        fc_grid = QGridLayout(self._fallback_chain_box)
+        fc_grid.setContentsMargins(0, 2, 0, 2)
+        fc_grid.setHorizontalSpacing(10)
+        fc_grid.setVerticalSpacing(4)
+        self._chain_checks = {}
+        active_chain = set(self._cfg.fallback_chain or [])
+        chain_opts = [
+            ("Google", "google"),
+            ("Lingva", "lingva"),
+            ("MyMemory", "mymemory"),
+            ("LibreTranslate", "libretranslate"),
+            ("百度", "baidu"),
+            ("有道", "youdao"),
+            ("小牛", "niutrans"),
+            ("Azure", "azure"),
+            ("DeepL", "deepl"),
+            ("LLM API", "openai"),
+        ]
+        for idx, (lbl, val) in enumerate(chain_opts):
+            cb = QCheckBox(lbl)
+            cb.setChecked(val in active_chain)
+            self._chain_checks[val] = cb
+            fc_grid.addWidget(cb, idx // 5, idx % 5)
+
         self._prefetch = QCheckBox("自动识别并后台翻译全部文字块（仅悬停时显示）")
         self._prefetch.setChecked(bool(self._cfg.prefetch_translations))
 
@@ -555,6 +581,7 @@ class SettingsDialog(QDialog):
 
         form.addRow("主翻译引擎：", self._trans_engine)
         form.addRow("备用引擎：", self._fallback_engine)
+        form.addRow("多引擎轮询链：", self._fallback_chain_box)
         form.addRow("", self._prefetch)
         form.addRow("", self._fuzzy_cache)
         form.addRow("Lingva 地址：", self._lingva_url)
@@ -627,6 +654,7 @@ class SettingsDialog(QDialog):
             ("Ctrl + Shift + C", "一键复制当前悬停文字块的译文"),
             ("Ctrl + Shift + R", "强制跳过缓存，重新翻译当前悬停文字块"),
             ("Ctrl + Shift + L", "手动框选区域并作为一整段长文本翻译"),
+            ("按住 Ctrl 悬停", "单词级查词：只翻译鼠标正下方的单个词"),
             ("按住 Alt 悬停", "临时只翻译鼠标正指着的那一行 / 小段"),
             ("按住 Shift 悬停", "临时强制翻译所在的整段文字"),
         ]
@@ -718,6 +746,7 @@ class SettingsDialog(QDialog):
 
         self._cfg.translator = str(self._trans_engine.currentData())
         self._cfg.fallback_translator = str(self._fallback_engine.currentData())
+        self._cfg.fallback_chain = [val for val, cb in self._chain_checks.items() if cb.isChecked()]
         self._cfg.prefetch_translations = self._prefetch.isChecked()
         self._cfg.fuzzy_cache_enabled = self._fuzzy_cache.isChecked()
         self._cfg.lingva_url = self._lingva_url.text().strip()

@@ -13,6 +13,7 @@ from config import CONFIG_DIR
 # UI Automation Pattern & TextUnit 常量
 _UIA_TEXT_PATTERN_ID = 10014
 _UIA_VALUE_PATTERN_ID = 10002
+_TEXT_UNIT_WORD = 2
 _TEXT_UNIT_LINE = 3
 _TEXT_UNIT_PARAGRAPH = 4
 
@@ -202,6 +203,16 @@ class UIATextReader:
         rng = text_pat.RangeFromPoint(pt)
         if rng is None:
             return None
+
+        # Ctrl 单词模式：直接用 UIA TextUnit_Word 精确取鼠标下单个词
+        if mode == "word":
+            word_rng = rng.Clone()
+            word_rng.ExpandToEnclosingUnit(_TEXT_UNIT_WORD)
+            word_text = (word_rng.GetText(120) or "").strip()
+            if word_text:
+                wrect = self._range_logical_rect(word_rng) or self._element_logical_rect(el)
+                if wrect is not None:
+                    return TextBlock(text=word_text, bbox=wrect, score=1.0, line_count=1)
 
         # 先取当前行文本
         line_rng = rng.Clone()
