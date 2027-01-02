@@ -657,9 +657,25 @@ class AnonTranslatorApp(QObject):
         need_fetch = sum(1 for b in self._blocks if b.translation is None)
 
         self._pending_translations.clear()
-        self._hovered_block = None
-        self._hover_candidate = None
-        self._tooltip.hide()
+
+        # 若当前正在阅读的文字块未受局部刷新影响（且文本仍在），保持弹窗不闪烁
+        keep_hover = False
+        if self._hovered_block is not None:
+            if self._hovered_block is self._uia_block:
+                keep_hover = True
+            elif partial_rect is not None and not self._rects_intersect(self._hovered_block.bbox, partial_rect):
+                keep_hover = True
+            else:
+                prev_txt = self._hovered_block.normalized_text
+                for b in self._blocks:
+                    if b.normalized_text == prev_txt and self._rects_intersect(b.bbox, self._hovered_block.bbox):
+                        self._hovered_block = b
+                        keep_hover = True
+                        break
+        if not keep_hover:
+            self._hovered_block = None
+            self._hover_candidate = None
+            self._tooltip.hide()
         self._control_bar.set_status(
             "idle",
             f"已识别 {len(self._blocks)} 块（单行 {len(line_blocks)} · 缓存直导 {cache_hits} · 待翻 {need_fetch}）",

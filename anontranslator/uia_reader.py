@@ -8,6 +8,7 @@ from typing import Callable, Optional, Tuple
 from anontranslator.models import Rect, TextBlock
 from anontranslator.ocr_engine import _is_list_item, _is_standalone_tag
 from anontranslator.screen_capture import logical_to_physical, physical_to_logical
+from config import CONFIG_DIR
 
 # UI Automation Pattern & TextUnit 常量
 _UIA_TEXT_PATTERN_ID = 10014
@@ -87,6 +88,11 @@ class UIATextReader:
         try:
             import comtypes
             import comtypes.client
+
+            # 打包成 EXE 放在只读目录（如 Program Files）时，把 comtypes 生成缓存重定向到可写用户目录
+            gen_dir = CONFIG_DIR / "comtypes_gen"
+            gen_dir.mkdir(parents=True, exist_ok=True)
+            comtypes.client.gen_dir = str(gen_dir)
 
             comtypes.CoInitialize()
             comtypes_mod = comtypes
