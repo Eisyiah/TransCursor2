@@ -80,6 +80,33 @@ def _is_standalone_tag(text: str) -> bool:
     return False
 
 
+_CONTINUATION_TAIL_WORDS = {
+    "a", "an", "the", "to", "of", "in", "on", "at", "for", "with", "from",
+    "by", "and", "or", "but", "as", "is", "are", "was", "were", "be", "that",
+}
+
+
+def _is_menu_label(text: str) -> bool:
+    """判断是否为侧边栏/垂直导航菜单短项（如 Quick start / Tutorial / Cursor objects / Transactions）"""
+    t = (text or "").strip()
+    if not t or len(t) > 24:
+        return False
+    if t.endswith((",", "，", "、", "-", "—", ";", ":")):
+        return False
+    words = t.split()
+    if len(words) > 3:
+        return False
+    if words[-1].lower() in _CONTINUATION_TAIL_WORDS:
+        return False
+    # 英文菜单项通常首字母大写；中文短导航项通常 <= 8 字
+    first_ch = t[0]
+    if "A" <= first_ch <= "Z":
+        return True
+    if _is_cjk_char(first_ch) and len(t) <= 8 and not t.endswith(("。", "！", "？")):
+        return True
+    return False
+
+
 def _is_short_heading(text: str, own_w: int, other_w: int) -> bool:
     """短标题/分类标签（如 Coins, Weapons, Armor, Quick Actions），不与正文合并"""
     t = (text or "").strip()
@@ -298,10 +325,12 @@ def merge_text_lines(
                 if _is_list_item(last_txt):
                     if blk.bbox.left <= last.bbox.left + avg_h * 0.9:
                         continue
-                # 3. 分类短标题不与上下正文合并
+                # 3. 分类短标题或垂直导航菜单短项（如侧边栏 Quick start / Tutorial / Cursor objects）不合并
                 if _is_short_heading(last_txt, last.bbox.width, blk.bbox.width) or _is_short_heading(
                     blk_txt, blk.bbox.width, last.bbox.width
                 ):
+                    continue
+                if v_gap >= avg_h * 0.25 and _is_menu_label(last_txt) and _is_menu_label(blk_txt):
                     continue
                 # 4. 上一行以句末标点结束且两行宽度接近或有明显间隙 → 多半是独立列表/通知条目
                 if last_txt.endswith(_SENTENCE_END_CHARS):
